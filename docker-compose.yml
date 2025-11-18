@@ -1,0 +1,126 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:14-alpine
+    container_name: scs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scs_user
+      POSTGRES_PASSWORD: scs_password
+      POSTGRES_DB: scs_db
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - scs-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scs_user -d scs_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: scs-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      # Database
+      DATABASE_URL: postgresql://scs_user:scs_password@postgres:5432/scs_db?schema=public
+
+      # Server
+      PORT: 3000
+      NODE_ENV: development
+      CORS_ORIGIN: http://localhost:5173
+
+      # JWT
+      JWT_SECRET: dev-secret-change-in-production-12345678
+      JWT_EXPIRES_IN: 7d
+
+      # Niubiz (Mock)
+      NIUBIZ_MERCHANT_ID: merchant_test_123
+      NIUBIZ_API_KEY: niubiz_test_key_456
+      NIUBIZ_SANDBOX: "true"
+
+      # Yape (Mock)
+      YAPE_API_KEY: yape_test_key_789
+      YAPE_MERCHANT_ID: yape_merchant_test
+
+      # Plin (Mock)
+      PLIN_API_KEY: plin_test_key_101
+      PLIN_MERCHANT_ID: plin_merchant_test
+
+      # External Systems (Mock)
+      BILLING_SYSTEM_URL: http://mock-billing:4000
+      DEBT_SYSTEM_URL: http://mock-debt:4001
+      CRM_SYSTEM_URL: http://mock-crm:4002
+      OPERATIONS_SYSTEM_URL: http://mock-operations:4003
+
+      # OAuth 2.0
+      OAUTH_CLIENT_ID: scs_client_external
+      OAUTH_CLIENT_SECRET: oauth_secret_dev_123
+
+      # Dunning Process
+      DUNNING_LATE_PENALTY_DAYS: 30
+      DUNNING_CUT_WARNING_DAYS: 60
+      DUNNING_CUT_GRACE_DAYS: 7
+      DUNNING_CRON_SCHEDULE: "0 2 * * *"
+
+      # Logging
+      LOG_LEVEL: info
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./backend/logs:/app/logs
+    networks:
+      - scs-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:3000/api/v1
+        VITE_STRIPE_PUBLISHABLE_KEY: pk_test_51SRlP5HVB1NNdXaM4dONml9V8B48mf1ANLkECKxLIbn0FcGHfJFBaiOXq1DZsPQBIdfjtkSWnXgNmQ5nEubpwi9d004PZm4jv8
+    container_name: scs-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+    networks:
+      - scs-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  scs-network:
+    driver: bridge
+    name: scs-network
+
+volumes:
+  postgres_data:
+    name: scs-postgres-data

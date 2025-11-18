@@ -1,0 +1,63 @@
+# Render Blueprint para Sistema de Cobranza de Sedapal
+# https://render.com/docs/blueprint-spec
+
+services:
+  # Backend API
+  - type: web
+    name: scs-backend
+    runtime: node
+    region: oregon
+    plan: free
+    buildCommand: cd backend && npm install && npm run prisma:generate && npm run build
+    startCommand: cd backend && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: scs-database
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PORT
+        value: 3000
+      - key: CORS_ORIGIN
+        fromService:
+          type: web
+          name: scs-frontend
+          property: host
+
+  # Frontend Static Site
+  - type: web
+    name: scs-frontend
+    runtime: static
+    region: oregon
+    plan: free
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: ./frontend/dist
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: scs-backend
+          property: host
+
+  # Cron Job for Dunning Process
+  - type: cron
+    name: scs-dunning-job
+    runtime: node
+    schedule: "0 2 * * *" # Daily at 2:00 AM
+    buildCommand: cd backend && npm install && npm run build
+    startCommand: cd backend && node -e "require('./dist/jobs/dunning.job.js').dunningBatchJob()"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: scs-database
+          property: connectionString
+
+databases:
+  - name: scs-database
+    databaseName: scs_db
+    user: scs_user
+    region: oregon
+    plan: free

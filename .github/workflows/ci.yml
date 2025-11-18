@@ -1,0 +1,59 @@
+name: Pipeline CI Sedapal
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    
+    # --- TRUCO: Creamos una base de datos temporal en la nube ---
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_USER: scs_user
+          POSTGRES_PASSWORD: scs_password
+          POSTGRES_DB: scs_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: Descargar código
+      uses: actions/checkout@v3
+
+    - name: Instalar Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+
+    - name: Instalar dependencias
+      run: |
+        cd backend
+        npm install
+
+    # Creamos el archivo .env necesario para que el sistema vea la DB falsa
+    - name: Configurar entorno
+      run: |
+        cd backend
+        echo "DATABASE_URL=\"postgresql://scs_user:scs_password@localhost:5432/scs_db?schema=public\"" > .env
+        echo "JWT_SECRET=\"secreto_test\"" >> .env
+        echo "PORT=3000" >> .env
+
+    - name: Generar Cliente de Base de Datos
+      run: |
+        cd backend
+        npx prisma generate
+
+    - name: Ejecutar Tests (TDD)
+      run: |
+        cd backend
+        npm test
